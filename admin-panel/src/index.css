@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-heading: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Courier New', monospace;
+
+    /* EduVerify Admin Brand Tokens */
+    --brand-primary: #4f46e5;
+    --brand-primary-light: #eef2ff;
+    --brand-primary-dark: #4338ca;
+
+    /* Semantic Status */
+    --status-active: #16a34a;
+    --status-active-bg: #f0fdf4;
+    --status-error: #dc2626;
+    --status-error-bg: #fef2f2;
+    --status-warning: #d97706;
+    --status-warning-bg: #fffbeb;
+    --status-info: #2563eb;
+    --status-info-bg: #eff6ff;
+    --status-inactive: #6b7280;
+    --status-inactive-bg: #f9fafb;
+
+    /* Surface & Border */
+    --app-bg: #f8fafc;
+    --sidebar-bg: #ffffff;
+    --surface: #ffffff;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+
+    /* Text hierarchy */
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #94a3b8;
+
+    /* Sidebar width */
+    --sidebar-width: 256px;
+    --sidebar-collapsed-width: 64px;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--app-bg);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    line-height: 1.3;
+  }
+
+  code, pre, .mono {
+    font-family: var(--font-mono);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* Sidebar transition */
+.sidebar-transition {
+  transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Table row hover */
+.data-row {
+  transition: background-color 0.1s ease;
+}
+.data-row:hover {
+  background-color: #f8fafc;
+}
+
+/* Page fade-in */
+.page-enter {
+  animation: pageEnter 0.2s ease forwards;
+}
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0);   }
+}
+
+/* Skeleton shimmer */
+@keyframes shimmer {
+  0%   { background-position: -400px 0; }
+  100% { background-position: 400px 0;  }
+}
+.shimmer {
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+/* Pulse live badge */
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.3); }
+}
+.live-dot {
+  animation: live-pulse 1.5s ease-in-out infinite;
+}
+
+/* Admin chart tooltip */
+.recharts-tooltip-wrapper {
+  font-family: var(--font-sans) !important;
+  font-size: 12px !important;
+}
