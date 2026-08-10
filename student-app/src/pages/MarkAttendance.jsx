@@ -269,10 +269,10 @@ export default function MarkAttendance() {
       },
       (err) => {
         console.warn('[GEOLOCATION ERROR]', err.message);
-        setErrorMsg(`GPS Location Error: ${err.message}. Geofence verification required.`);
+        setErrorMsg('Location permission is required to mark attendance. Enable location permission and try again.');
         setGpsLoading(false);
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   };
 
@@ -280,12 +280,15 @@ export default function MarkAttendance() {
     try {
       const res = await verifyGps({
         verificationId,
+        sessionId,
         latitude: lat,
         longitude: lng,
         accuracy: acc,
       });
 
-      if (res.success && res.data?.verificationStatus === 'GPS_VERIFIED') {
+      const isVerified = res.success && (res.code === 'GPS_VERIFIED' || res.data?.verificationStatus === 'GPS_VERIFIED' || res.data?.status === 'GPS_VERIFIED');
+
+      if (isVerified) {
         setGpsData(res.data);
         setCurrentStep(3); // Proceed to Face Liveness Verification
         setLivenessStage('LEFT');
@@ -294,7 +297,15 @@ export default function MarkAttendance() {
         startFaceCamera();
         fetchLivenessChallenge();
       } else {
-        setErrorMsg(res.message || 'Outside allowed geofence boundary.');
+        if (res.code === 'OUTSIDE_GEOFENCE') {
+          setErrorMsg('Location Verification Failed: You are outside the allowed attendance area.');
+        } else if (res.code === 'GPS_ACCURACY_TOO_LOW') {
+          setErrorMsg('Location accuracy is too low. Please try again.');
+        } else if (res.code === 'SESSION_NOT_ACTIVE') {
+          setErrorMsg('Attendance session has ended.');
+        } else {
+          setErrorMsg(res.message || 'Outside allowed geofence boundary.');
+        }
       }
     } catch (err) {
       setErrorMsg(err.message || 'GPS location verification failed.');
@@ -504,7 +515,7 @@ export default function MarkAttendance() {
                       type="text"
                       value={manualQrInput}
                       onChange={(e) => setManualQrInput(e.target.value)}
-                      placeholder='Paste {"sessionId":"...","qrToken":"..."}'
+                      placeholder='Paste {"sessionId":"...","token":"..."}'
                       className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-slate-900 dark:text-slate-100"
                     />
                     <button
@@ -536,10 +547,10 @@ export default function MarkAttendance() {
                   QR Token Verified ✓
                 </span>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight m-0">
-                  Step 2: Real GPS Verification
+                  Location Verification
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Checking device GPS coordinates against Room 204 location.
+                  We need your current device location to verify that you are inside the classroom attendance boundary.
                 </p>
               </div>
 
@@ -558,7 +569,7 @@ export default function MarkAttendance() {
                     <MapPin className="w-7 h-7" />
                   </div>
                   <span className="mt-2 text-xs font-bold text-white tracking-wide">
-                    {gpsLoading ? 'Reading Location Sensors...' : 'Room 204 (100m Allowed)'}
+                    {gpsLoading ? 'Reading Location Sensors...' : 'Classroom Geofence (100m Allowed)'}
                   </span>
                   <span className="text-[10px] font-mono text-emerald-400">
                     {gpsData ? `Distance: ${gpsData.distanceMeters}m (PASS)` : 'High-Accuracy Geolocation'}
@@ -576,7 +587,7 @@ export default function MarkAttendance() {
                   onClick={handleVerifyGpsLocation}
                   className="shadow-xl shadow-emerald-600/30 font-bold"
                 >
-                  {gpsLoading ? 'Reading Device Geolocation...' : 'Verify Real GPS Location'}
+                  {gpsLoading ? 'Reading Device Geolocation...' : (errorMsg ? 'Try Again' : 'Allow Location & Verify GPS')}
                 </PrimaryButton>
               </div>
             </motion.div>
@@ -727,7 +738,7 @@ export default function MarkAttendance() {
                 </div>
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
                   <span className="text-xs text-slate-500">GPS Geofence</span>
-                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">PASSED (Room 204)</span>
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">PASSED ({gpsData?.distanceMeters ? `${gpsData.distanceMeters}m` : 'Room 204'})</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-slate-500">Face Motion Sequence</span>

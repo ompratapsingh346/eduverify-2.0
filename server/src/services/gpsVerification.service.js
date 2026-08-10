@@ -61,16 +61,6 @@ async function verifyGps({ verificationId, latitude, longitude, accuracy }, stud
     throw new AppError('Attendance session is no longer active', 409, 'SESSION_NOT_ACTIVE');
   }
 
-  // Session Stale Timeout Check
-  const maxSessionDurationMs = env.ATTENDANCE_SESSION_MAX_MINUTES * 60 * 1000;
-  if (Date.now() - new Date(session.startedAt).getTime() > maxSessionDurationMs) {
-    session.status = 'COMPLETED';
-    session.endedAt = new Date();
-    session.currentQrTokenHash = null;
-    await session.save();
-    throw new AppError('Attendance session has expired', 409, 'SESSION_NOT_ACTIVE');
-  }
-
   // 5. Verify Student Enrollment
   const enrollment = await Enrollment.findOne({
     studentId: studentUserId,
@@ -82,34 +72,38 @@ async function verifyGps({ verificationId, latitude, longitude, accuracy }, stud
     throw new AppError('Student is not enrolled in this class.', 403, 'STUDENT_NOT_ENROLLED');
   }
 
-  // 6. Find Target Room
+  // 6. Target Location Snapshot (from Session, with Room fallback)
   const room = await Room.findById(session.roomId).lean();
   if (!room || room.status !== 'ACTIVE') {
     throw new AppError('Target classroom not found or inactive', 404, 'ROOM_NOT_FOUND');
   }
 
+  const targetLat = (session.latitude !== undefined && session.latitude !== null) ? session.latitude : room.latitude;
+  const targetLng = (session.longitude !== undefined && session.longitude !== null) ? session.longitude : room.longitude;
+  const allowedRadius = session.allowedRadius || room.allowedRadius || env.GPS_DEFAULT_RADIUS_METERS || 100;
+
   // 7. GPS Accuracy Threshold Check
-  if (accuracy > env.GPS_MAX_ACCEPTED_ACCURACY_METERS) {
+  const maxAcceptedAccuracy = env.GPS_MAX_ACCEPTED_ACCURACY_METERS || 100;
+  if (accuracy > maxAcceptedAccuracy) {
     await logAudit({
       userId: studentUserId,
       action: 'GPS_ACCURACY_FAILED',
       targetModel: 'AttendanceVerification',
       targetId: verification._id,
-      details: `GPS accuracy too low (${accuracy}m > max ${env.GPS_MAX_ACCEPTED_ACCURACY_METERS}m)`,
+      details: `GPS accuracy too low (${accuracy}m > max ${maxAcceptedAccuracy}m)`,
       req,
     });
     return {
       success: false,
-      message: 'Location accuracy is too low. Please enable high-accuracy location and try again.',
+      message: 'Your location accuracy is too low. Please try again.',
       code: 'GPS_ACCURACY_TOO_LOW',
     };
   }
 
   // 8. Server-side Haversine Distance Calculation
-  const distanceMeters = calculateDistanceMeters(latitude, longitude, room.latitude, room.longitude);
-  const allowedRadius  = room.allowedRadius || 100;
+  const distanceMeters = calculateDistanceMeters(latitude, longitude, targetLat, targetLng);
 
-  // 9. Geofence Boundary Check
+  // 9. Geofence Boundary Check (distanceMeters <= allowedRadius)
   if (distanceMeters > allowedRadius) {
     await logAudit({
       userId: studentUserId,
@@ -151,9 +145,12 @@ async function verifyGps({ verificationId, latitude, longitude, accuracy }, stud
 
   return {
     success: true,
-    message: 'Location verified successfully',
+    code: 'GPS_VERIFIED',
+    message: 'Location verified successfully.',
     data: {
       verificationId: verification._id,
+      sessionId: session._id,
+      status: verification.status,
       verificationStatus: verification.status,
       distanceMeters,
       nextStep: 'FACE',

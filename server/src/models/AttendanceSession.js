@@ -27,6 +27,19 @@ const attendanceSessionSchema = new Schema(
       ref:      'Room',
       required: [true, 'Room is required'],
     },
+    // Location snapshot at session start to ensure active session geofence is immutable
+    latitude: {
+      type:    Number,
+      default: null,
+    },
+    longitude: {
+      type:    Number,
+      default: null,
+    },
+    allowedRadius: {
+      type:    Number,
+      default: 100,
+    },
     status: {
       type:    String,
       enum:    { values: STATUSES, message: 'Status must be ACTIVE, COMPLETED, or CANCELLED' },
