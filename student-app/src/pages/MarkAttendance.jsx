@@ -37,7 +37,7 @@ import {
 export default function MarkAttendance() {
   const navigate = useNavigate();
 
-  // Multi-step verification state: 1 = QR Scan, 2 = GPS, 3 = Face + Automatic Sequence Liveness, 4 = Final Confirm, 5 = Success
+  // Multi-step verification state: 1 = QR Scan, 2 = GPS, 3 = Face Verification, 4 = Final Confirm, 5 = Success
   const [currentStep, setCurrentStep] = useState(1);
   const [flashlightOn, setFlashlightOn] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -53,7 +53,7 @@ export default function MarkAttendance() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsData, setGpsData] = useState(null);
 
-  // Camera & Automatic 2-Stage Face Liveness State (LEFT ➔ RIGHT)
+  // Camera & Face Verification State
   const [qrCameraActive, setQrCameraActive] = useState(false);
   const [faceCameraActive, setFaceCameraActive] = useState(false);
   const [livenessStage, setLivenessStage] = useState('LEFT'); // 'LEFT' -> 'RIGHT' -> 'VERIFIED'
@@ -182,7 +182,7 @@ export default function MarkAttendance() {
     animFrameIdRef.current = requestAnimationFrame(scanQrFrame);
   };
 
-  // 2. Real Front Selfie Camera for Face Detection & Motion Sequence
+  // 2. Real Front Selfie Camera for Face Detection
   const startFaceCamera = async () => {
     setErrorMsg(null);
     try {
@@ -200,7 +200,7 @@ export default function MarkAttendance() {
     } catch (err) {
       console.warn('[FACE CAMERA ACCESS WARNING]', err.message);
       setFaceCameraActive(false);
-      setFaceDetected(true);
+      setErrorMsg('Camera permission is required for face verification.');
     }
   };
 
@@ -290,7 +290,7 @@ export default function MarkAttendance() {
 
       if (isVerified) {
         setGpsData(res.data);
-        setCurrentStep(3); // Proceed to Face Liveness Verification
+        setCurrentStep(3); // Proceed to Face Verification
         setLivenessStage('LEFT');
         setLeftTurnCompleted(false);
         setRightTurnCompleted(false);
@@ -324,7 +324,7 @@ export default function MarkAttendance() {
     }
   };
 
-  // Submit Face Motion Verification to Backend once automatic Left & Right checks complete
+  // Submit Face Verification to Backend
   const submitFaceMotionVerification = async () => {
     setIsSubmitting(true);
     setErrorMsg(null);
@@ -332,6 +332,7 @@ export default function MarkAttendance() {
     try {
       const res = await verifyFace({
         verificationId,
+        sessionId,
         faceData: {
           faceCount: 1,
           qualityPassed: true,
@@ -341,14 +342,14 @@ export default function MarkAttendance() {
         },
       });
 
-      if (res.success && res.data?.verificationStatus === 'FACE_VERIFIED') {
+      if (res.success && (res.code === 'FACE_VERIFIED' || res.data?.verificationStatus === 'FACE_VERIFIED' || res.data?.status === 'FACE_VERIFIED')) {
         stopFaceCamera();
         setCurrentStep(4); // Proceed to Final Confirmation
       } else {
         setErrorMsg(res.message || 'Face verification failed. Please try again.');
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Face verification failed.');
+      setErrorMsg(err.message || 'Face verification failed. Make sure your face is clearly visible.');
     } finally {
       setIsSubmitting(false);
     }
@@ -593,7 +594,7 @@ export default function MarkAttendance() {
             </motion.div>
           )}
 
-          {/* STEP 3: Automatic 2-Stage Head Turn Camera (1. Turn LEFT ➔ 2. Turn RIGHT) */}
+          {/* STEP 3: Automatic Face Verification */}
           {currentStep === 3 && (
             <motion.div
               key="step-3"
@@ -606,17 +607,13 @@ export default function MarkAttendance() {
               <div>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30 text-xs font-bold uppercase tracking-wider mb-2">
                   <UserCheck className="w-3.5 h-3.5 text-blue-400" />
-                  Automatic Motion Scanner Active
+                  Face Biometric Scanner Active
                 </span>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight m-0">
-                  {livenessStage === 'LEFT' && 'Step 1/2: Turn Face LEFT 👈'}
-                  {livenessStage === 'RIGHT' && 'Step 2/2: Turn Face RIGHT 👉'}
-                  {livenessStage === 'VERIFIED' && '✓ Motion Verified!'}
+                  {livenessStage === 'VERIFIED' ? '✓ Face Verified!' : 'Position Your Face in Frame'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {livenessStage === 'LEFT' && 'Automatically scanning: Turn your face to the LEFT'}
-                  {livenessStage === 'RIGHT' && 'Automatically scanning: Now turn your face to the RIGHT'}
-                  {livenessStage === 'VERIFIED' && 'Both Left & Right motions automatically verified'}
+                  Looking for your face and comparing with registered student profile...
                 </p>
               </div>
 
@@ -661,30 +658,28 @@ export default function MarkAttendance() {
                   </span>
 
                   <span className="px-3 py-1 rounded-full bg-indigo-600 text-white text-xs font-extrabold tracking-wide shadow-lg flex items-center gap-1.5 animate-pulse">
-                    {livenessStage === 'LEFT' && <span>Turn LEFT 👈</span>}
-                    {livenessStage === 'RIGHT' && <span>Turn RIGHT 👉</span>}
-                    {livenessStage === 'VERIFIED' && <span>✓ Verified</span>}
+                    {livenessStage === 'VERIFIED' ? <span>✓ Face Verified</span> : <span>Comparing Face...</span>}
                   </span>
                 </div>
               </div>
 
               {/* Automatic Motion Checklist Card */}
               <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 text-left">
-                <div className="text-xs font-bold text-slate-700 dark:text-slate-300">Automatic Motion Detection Status:</div>
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-300">Biometric Verification Status:</div>
 
                 <div className="space-y-1.5 text-xs">
                   <div className={`flex items-center justify-between p-2 rounded-xl border transition-all ${
-                    leftTurnCompleted ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 text-emerald-700 dark:text-emerald-300 font-bold' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
+                    faceCameraActive ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 text-emerald-700 dark:text-emerald-300 font-bold' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
                   }`}>
-                    <span>1. Turn Face LEFT 👈</span>
-                    <span>{leftTurnCompleted ? '✓ Auto Detected' : 'Scanning...'}</span>
+                    <span>1. Camera Active</span>
+                    <span>{faceCameraActive ? '✓ Active' : 'Waiting...'}</span>
                   </div>
 
                   <div className={`flex items-center justify-between p-2 rounded-xl border transition-all ${
-                    rightTurnCompleted ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 text-emerald-700 dark:text-emerald-300 font-bold' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
+                    livenessStage === 'VERIFIED' ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 text-emerald-700 dark:text-emerald-300 font-bold' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
                   }`}>
-                    <span>2. Turn Face RIGHT 👉</span>
-                    <span>{rightTurnCompleted ? '✓ Auto Detected' : (leftTurnCompleted ? 'Scanning...' : 'Waiting...')}</span>
+                    <span>2. Profile Biometric Match</span>
+                    <span>{livenessStage === 'VERIFIED' ? '✓ Matched' : 'Scanning...'}</span>
                   </div>
                 </div>
               </div>
@@ -694,12 +689,12 @@ export default function MarkAttendance() {
                   {livenessStage === 'VERIFIED' ? (
                     <>
                       <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>Auto Verified — Advancing to Confirmation...</span>
+                      <span>Face Verified — Advancing to Confirmation...</span>
                     </>
                   ) : (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
-                      <span>Scanning Motion Automatically... (No Click Needed)</span>
+                      <span>Verifying Face Biometrics with Server...</span>
                     </>
                   )}
                 </div>
@@ -726,7 +721,7 @@ export default function MarkAttendance() {
                   Ready to Mark Attendance
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  QR + GPS + Automatic Left & Right Head Motions verified.
+                  QR + GPS + Real Face Biometrics verified.
                 </p>
               </div>
 
@@ -738,11 +733,11 @@ export default function MarkAttendance() {
                 </div>
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
                   <span className="text-xs text-slate-500">GPS Geofence</span>
-                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">PASSED ({gpsData?.distanceMeters ? `${gpsData.distanceMeters}m` : 'Room 204'})</span>
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">PASSED ({gpsData?.distanceMeters ? `${gpsData.distanceMeters}m` : 'Classroom'})</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-500">Face Motion Sequence</span>
-                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">PASSED (Auto Left ➔ Right)</span>
+                  <span className="text-xs text-slate-500">Face Biometrics</span>
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">PASSED (Matched Enrolled Profile)</span>
                 </div>
               </div>
 
