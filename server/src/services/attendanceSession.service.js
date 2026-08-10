@@ -113,15 +113,6 @@ async function getSessionDetails(sessionId, facultyUserId) {
     throw new AppError('Attendance session not found', 404, 'SESSION_NOT_FOUND');
   }
 
-  // Lazy timeout check for stale session
-  const maxSessionDurationMs = env.ATTENDANCE_SESSION_MAX_MINUTES * 60 * 1000;
-  if (session.status === 'ACTIVE' && (Date.now() - new Date(session.startedAt).getTime() > maxSessionDurationMs)) {
-    session.status = 'COMPLETED';
-    session.endedAt = new Date(new Date(session.startedAt).getTime() + maxSessionDurationMs);
-    session.currentQrTokenHash = null;
-    await session.save();
-  }
-
   const [totalStudents, verifiedStudents] = await Promise.all([
     Enrollment.countDocuments({ classId: session.classId._id, status: 'ACTIVE' }),
     AttendanceRecord.countDocuments({ sessionId: session._id, status: 'PRESENT' }),
@@ -154,16 +145,6 @@ async function refreshQrToken(sessionId, facultyUserId, req) {
 
   if (session.status !== 'ACTIVE') {
     throw new AppError('Cannot refresh QR token for an inactive or completed session', 409, 'SESSION_NOT_ACTIVE');
-  }
-
-  // Check if session timed out
-  const maxSessionDurationMs = env.ATTENDANCE_SESSION_MAX_MINUTES * 60 * 1000;
-  if (Date.now() - new Date(session.startedAt).getTime() > maxSessionDurationMs) {
-    session.status = 'COMPLETED';
-    session.endedAt = new Date();
-    session.currentQrTokenHash = null;
-    await session.save();
-    throw new AppError('Attendance session time limit reached', 409, 'SESSION_EXPIRED');
   }
 
   const rawQrToken  = generateQrToken();

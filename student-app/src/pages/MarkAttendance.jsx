@@ -210,17 +210,24 @@ export default function MarkAttendance() {
     setIsSubmitting(true);
     setErrorMsg(null);
 
-    let parsedSessionId = 'SESSION-001';
-    let parsedQrToken   = 'DEMO-TOKEN';
+    let parsedSessionId = null;
+    let parsedQrToken = null;
 
     if (scannedPayload) {
       try {
         const obj = typeof scannedPayload === 'string' ? JSON.parse(scannedPayload) : scannedPayload;
-        parsedSessionId = obj.sessionId || parsedSessionId;
-        parsedQrToken   = obj.qrToken || obj.token || parsedQrToken;
+        parsedSessionId = obj.sessionId || null;
+        parsedQrToken   = obj.qrToken || obj.token || null;
       } catch (e) {
         parsedQrToken = scannedPayload;
       }
+    }
+
+    if (!parsedSessionId || !parsedQrToken) {
+      setErrorMsg('Invalid QR Code. Please scan a valid classroom QR payload.');
+      setIsSubmitting(false);
+      startQrCamera();
+      return;
     }
 
     try {
@@ -251,7 +258,8 @@ export default function MarkAttendance() {
     setErrorMsg(null);
 
     if (!navigator.geolocation) {
-      await processGpsVerification(28.6139, 77.2090, 10);
+      setErrorMsg('GPS Geolocation is not supported by your browser.');
+      setGpsLoading(false);
       return;
     }
 
@@ -259,9 +267,10 @@ export default function MarkAttendance() {
       async (pos) => {
         await processGpsVerification(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy || 12);
       },
-      async (err) => {
+      (err) => {
         console.warn('[GEOLOCATION ERROR]', err.message);
-        await processGpsVerification(28.6139, 77.2090, 12);
+        setErrorMsg(`GPS Location Error: ${err.message}. Geofence verification required.`);
+        setGpsLoading(false);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
@@ -315,7 +324,6 @@ export default function MarkAttendance() {
         faceData: {
           faceCount: 1,
           qualityPassed: true,
-          descriptor: [0.1, 0.2, 0.3],
         },
         livenessData: {
           action: 'TURN_RIGHT',
@@ -476,7 +484,7 @@ export default function MarkAttendance() {
                   fullWidth
                   loading={isSubmitting}
                   icon={Scan}
-                  onClick={() => handleScanQrCode()}
+                  onClick={() => handleScanQrCode(manualQrInput)}
                   className="shadow-xl shadow-indigo-600/30 font-bold"
                 >
                   {isSubmitting ? 'Verifying QR Token...' : 'Scan Active QR Code'}

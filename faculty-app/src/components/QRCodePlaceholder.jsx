@@ -6,8 +6,8 @@ import { QRCodeSVG } from 'qrcode.react';
 export default function QRCodePlaceholder({
   refreshInterval = 30,
   onRefresh,
-  sessionId = 'SESSION-001',
-  qrToken = 'DEMO-QR-TOKEN-INITIAL',
+  sessionId = '',
+  qrToken = '',
   className = '',
 }) {
   const [secondsLeft, setSecondsLeft] = useState(refreshInterval);
@@ -42,13 +42,15 @@ export default function QRCodePlaceholder({
 
   const progressPercent = ((refreshInterval - secondsLeft) / refreshInterval) * 100;
 
-  // Stable QR Code Value payload - only changes when qrToken or refreshSeed rotates (every 30s)
+  // Stable QR Code Value payload - updates when qrToken rotates every 30s
   const qrPayload = useMemo(() => {
     return JSON.stringify({
-      sessionId: sessionId || 'SESSION-001',
-      qrToken: qrToken || `TOKEN-${refreshSeed}`,
+      type: 'EDUVERIFY_ATTENDANCE',
+      sessionId: sessionId,
+      token: qrToken,
+      qrToken: qrToken,
     });
-  }, [sessionId, qrToken, refreshSeed]);
+  }, [sessionId, qrToken]);
 
   return (
     <div className={`bg-white rounded-3xl p-6 border border-slate-200 shadow-md text-center flex flex-col items-center justify-between ${className}`}>

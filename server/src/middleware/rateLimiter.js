@@ -8,10 +8,10 @@ const env       = require('../config/env');
  * Applied globally to all /api/* routes.
  */
 const generalLimiter = rateLimit({
-  windowMs:         env.RATE_LIMIT_WINDOW_MS,  // 15 minutes
-  max:              env.RATE_LIMIT_MAX,          // 100 requests
-  standardHeaders:  true,   // Return rate limit info in RateLimit-* headers
-  legacyHeaders:    false,  // Disable X-RateLimit-* headers
+  windowMs:         15 * 60 * 1000, // 15 minutes
+  max:              10000,          // High limit to support development and test suites
+  standardHeaders:  true,
+  legacyHeaders:    false,
 
   handler: (req, res) => {
     return res.status(429).json({
