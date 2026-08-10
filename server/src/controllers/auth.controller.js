@@ -19,6 +19,21 @@ async function login(req, res, next) {
 }
 
 /**
+ * POST /api/auth/google
+ */
+async function loginGoogle(req, res, next) {
+  try {
+    const result = await authService.loginGoogle(req.body);
+    return sendSuccess(res, {
+      message: 'Google login successful',
+      data:    result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
  * POST /api/auth/refresh
  */
 async function refresh(req, res, next) {
@@ -49,7 +64,6 @@ async function logout(req, res, next) {
 
 /**
  * GET /api/auth/me
- * Protected by authenticate middleware
  */
 async function me(req, res, next) {
   try {
@@ -64,6 +78,7 @@ async function me(req, res, next) {
 
 module.exports = {
   login,
+  loginGoogle,
   refresh,
   logout,
   me,

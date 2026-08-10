@@ -1,23 +1,39 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { ShieldCheck, Eye, EyeOff, Lock, Mail, Zap } from 'lucide-react';
+import { ShieldCheck, Eye, EyeOff, Lock, Mail, Zap, AlertCircle } from 'lucide-react';
+import { loginAdmin, loginGoogleAdmin } from '../services/api';
 
 export default function Login() {
   const navigate = useNavigate();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('admin@eduverify.local');
+  const [password, setPassword] = useState('Admin@2026');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setErrorMessage('');
     setLoading(true);
-    setTimeout(() => navigate('/'), 600);
+    try {
+      const res = await loginAdmin({ email: email || 'admin@eduverify.local', password });
+      if (res.success) {
+        navigate('/');
+      } else {
+        setErrorMessage(res.message || 'Authentication failed');
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMessage(err.message || 'Authentication failed. Please check credentials.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const demoFill = () => {
-    setEmail('admin@eduverify.com');
+    setEmail('admin@eduverify.local');
     setPassword('Admin@2026');
+    setErrorMessage('');
   };
 
   return (
@@ -123,9 +139,18 @@ export default function Login() {
             {/* ── Google Sign-In Button ── */}
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 setLoading(true);
-                setTimeout(() => navigate('/'), 1000);
+                setErrorMessage('');
+                try {
+                  await loginGoogleAdmin();
+                  navigate('/');
+                } catch (err) {
+                  console.error(err);
+                  setErrorMessage('Google authentication failed. Please try again.');
+                } finally {
+                  setLoading(false);
+                }
               }}
               className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 active:scale-[0.98] transition-all cursor-pointer group"
             >

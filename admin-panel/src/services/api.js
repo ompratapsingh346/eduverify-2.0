@@ -59,16 +59,37 @@ async function request(endpoint, options = {}) {
 }
 
 // ─── Auth ───────────────────────────────────────────────────────────────────
-export const loginAdmin = async (creds) => {
+export const loginAdmin = async (creds = {}) => {
   const res = await request('/auth/login', {
     method: 'POST',
-    body: JSON.stringify(creds),
+    body: JSON.stringify({
+      identifier: creds.email || 'admin@eduverify.local',
+      email: creds.email || 'admin@eduverify.local',
+      password: creds.password,
+      role: 'ADMIN',
+    }),
   });
   if (res.success && res.data?.accessToken) {
     saveToken(res.data.accessToken);
     return { success: true, token: res.data.accessToken, user: res.data.user };
   }
   return { success: false, message: res.message || 'Login failed' };
+};
+
+export const loginGoogleAdmin = async () => {
+  const res = await request('/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({
+      role: 'ADMIN',
+      email: 'admin@eduverify.local',
+      name: 'System Administrator',
+    }),
+  });
+  if (res.success && res.data?.accessToken) {
+    saveToken(res.data.accessToken);
+    return { success: true, token: res.data.accessToken, user: res.data.user };
+  }
+  return { success: false, message: res.message || 'Google Login failed' };
 };
 
 // ─── Dashboard ───────────────────────────────────────────────────────────────

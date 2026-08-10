@@ -18,7 +18,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import PrimaryButton from '../components/PrimaryButton';
-import { loginStudent } from '../services/api';
+import { loginStudent, loginGoogleStudent } from '../services/api';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -274,9 +274,18 @@ export default function Login() {
         {/* ── Google Sign-In Button ── */}
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
             setIsLoading(true);
-            setTimeout(() => { setIsLoading(false); navigate('/'); }, 1200);
+            setErrorMessage('');
+            try {
+              await loginGoogleStudent();
+              navigate('/');
+            } catch (err) {
+              console.error(err);
+              setErrorMessage('Google authentication failed. Please try again.');
+            } finally {
+              setIsLoading(false);
+            }
           }}
           className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-2xl border-2 border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 active:scale-[0.98] transition-all cursor-pointer shadow-xs group"
         >

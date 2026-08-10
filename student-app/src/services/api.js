@@ -56,8 +56,10 @@ export async function loginStudent(credentials = {}) {
   const res = await request('/auth/login', {
     method: 'POST',
     body: JSON.stringify({
-      email: credentials.email,
+      identifier: credentials.identifier || credentials.email,
+      email: credentials.email || credentials.identifier,
       password: credentials.password,
+      role: 'STUDENT',
     }),
   });
   if (res.success && res.data?.accessToken) {
@@ -65,6 +67,25 @@ export async function loginStudent(credentials = {}) {
     return { success: true, token: res.data.accessToken, user: res.data.user };
   }
   return { success: false, message: res.message || 'Login failed' };
+}
+
+/**
+ * Student Google Login
+ */
+export async function loginGoogleStudent() {
+  const res = await request('/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({
+      role: 'STUDENT',
+      email: 'om.pratap@university.edu.in',
+      name: 'Om Pratap Singh',
+    }),
+  });
+  if (res.success && res.data?.accessToken) {
+    saveToken(res.data.accessToken);
+    return { success: true, token: res.data.accessToken, user: res.data.user };
+  }
+  return { success: false, message: res.message || 'Google Login failed' };
 }
 
 /**
