@@ -1,15 +1,11 @@
 'use strict';
 
-const mongoose = require('mongoose');
-const models   = require('../models');
-
+const models = require('../models');
 const {
-  User, StudentProfile, Department, Course, Class, Subject, Room,
-  Enrollment, Timetable, AttendanceSession, AttendanceRecord, Notification
+  User, StudentProfile, Enrollment, AttendanceRecord, AttendanceSession, Timetable, Notification, Subject
 } = models;
 
-const AppError            = require('../utils/AppError');
-const { buildPagination } = require('../utils/response');
+const AppError = require('../utils/AppError');
 const { isValidObjectId } = require('../utils/objectId');
 
 const MAX_LIMIT = 100;
@@ -21,9 +17,6 @@ function parsePagination(queryPage, queryLimit) {
   return { page, limit, skip };
 }
 
-/**
- * Helper to get current day of week string in uppercase (MONDAY..SUNDAY).
- */
 function getCurrentDayOfWeek() {
   const days = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
   return days[new Date().getDay()];
@@ -49,10 +42,12 @@ async function getStudentDashboard(userId) {
 
   const currentDay = getCurrentDayOfWeek();
   let todayClasses = [];
+  let classId = null;
 
   if (enrollment && enrollment.classId) {
+    classId = enrollment.classId._id;
     todayClasses = await Timetable.find({
-      classId: enrollment.classId._id,
+      classId,
       dayOfWeek: currentDay,
       status: 'ACTIVE',
     })
@@ -68,6 +63,28 @@ async function getStudentDashboard(userId) {
   const totalClasses = records.length;
   const presentCount = records.filter(r => r.status === 'PRESENT').length;
   const attendancePercentage = totalClasses > 0 ? parseFloat(((presentCount / totalClasses) * 100).toFixed(1)) : 0;
+
+  // Find active session for student's class
+  let activeSession = null;
+  if (classId) {
+    const liveSession = await AttendanceSession.findOne({ classId, status: 'ACTIVE' })
+      .populate('subjectId', 'name code')
+      .populate('facultyId', 'name')
+      .populate('roomId', 'name building')
+      .lean();
+
+    if (liveSession) {
+      activeSession = {
+        id:        liveSession._id,
+        sessionId: liveSession._id,
+        subject:   liveSession.subjectId ? { name: liveSession.subjectId.name, code: liveSession.subjectId.code } : null,
+        faculty:   liveSession.facultyId ? { name: liveSession.facultyId.name } : null,
+        room:      liveSession.roomId ? { name: liveSession.roomId.name, building: liveSession.roomId.building } : null,
+        status:    liveSession.status,
+        startedAt: liveSession.startTime,
+      };
+    }
+  }
 
   // Unread notifications count
   const unreadCount = await Notification.countDocuments({ userId, isRead: false });
@@ -85,6 +102,12 @@ async function getStudentDashboard(userId) {
       department:       profile?.departmentId ? profile.departmentId.name : '',
       course:           profile?.courseId ? profile.courseId.name : '',
     },
+    summary: {
+      overallPercentage: attendancePercentage,
+      totalClasses,
+      presentClasses: presentCount,
+      absentClasses: totalClasses - presentCount,
+    },
     today: {
       day: currentDay,
       totalClasses: todayClasses.length,
@@ -98,6 +121,11 @@ async function getStudentDashboard(userId) {
       faculty:   c.facultyId ? { id: c.facultyId._id, name: c.facultyId.name } : null,
       room:      c.roomId ? { id: c.roomId._id, name: c.roomId.name, building: c.roomId.building } : null,
     })),
+    activeSession,
+    lowAttendanceAlert: attendancePercentage < 75 && totalClasses > 0 ? {
+      isLow: true,
+      message: `Your attendance is ${attendancePercentage}%, which is below the required 75%.`,
+    } : null,
     unreadNotifications: unreadCount,
   };
 }
@@ -134,51 +162,49 @@ async function getStudentProfile(userId) {
 }
 
 /**
- * 3. UPDATE STUDENT PROFILE (ONLY SAFE FIELDS: phone, profileImage)
+ * 3. UPDATE STUDENT PROFILE
  */
 async function updateStudentProfile(userId, { phone, profileImage }) {
   const user = await User.findById(userId);
   if (!user || user.role !== 'STUDENT') throw new AppError('Student not found', 404, 'STUDENT_NOT_FOUND');
 
-  if (phone !== undefined) user.phone = phone ? phone.trim() : '';
+  if (phone !== undefined) user.phone = phone;
   if (profileImage !== undefined) user.profileImage = profileImage;
-
   await user.save();
+
   return getStudentProfile(userId);
 }
 
 /**
  * 4. GET STUDENT TIMETABLE
  */
-async function getStudentTimetable(userId, { day, academicYear }) {
+async function getStudentTimetable(userId, { day }) {
   const enrollment = await Enrollment.findOne({ studentId: userId, status: 'ACTIVE' }).lean();
-  if (!enrollment) return [];
+  if (!enrollment || !enrollment.classId) return [];
 
   const filter = { classId: enrollment.classId, status: 'ACTIVE' };
   if (day) filter.dayOfWeek = day.toUpperCase();
-  if (academicYear) filter.academicYear = academicYear;
 
   const slots = await Timetable.find(filter)
-    .populate('subjectId', 'name code credits type')
+    .populate('subjectId', 'name code type credits')
     .populate('facultyId', 'name email')
-    .populate('roomId', 'name building capacity')
-    .sort({ dayOfWeek: 1, startTime: 1 })
+    .populate('roomId', 'name building')
+    .sort({ startTime: 1 })
     .lean();
 
   return slots.map(s => ({
-    id:          s._id,
-    dayOfWeek:   s.dayOfWeek,
-    startTime:   s.startTime,
-    endTime:     s.endTime,
-    academicYear:s.academicYear,
-    subject:     s.subjectId ? { id: s.subjectId._id, name: s.subjectId.name, code: s.subjectId.code, credits: s.subjectId.credits, type: s.subjectId.type } : null,
-    faculty:     s.facultyId ? { id: s.facultyId._id, name: s.facultyId.name, email: s.facultyId.email } : null,
-    room:        s.roomId ? { id: s.roomId._id, name: s.roomId.name, building: s.roomId.building } : null,
+    id:        s._id,
+    dayOfWeek: s.dayOfWeek,
+    startTime: s.startTime,
+    endTime:   s.endTime,
+    subject:   s.subjectId ? { id: s.subjectId._id, name: s.subjectId.name, code: s.subjectId.code, type: s.subjectId.type } : null,
+    faculty:   s.facultyId ? { id: s.facultyId._id, name: s.facultyId.name } : null,
+    room:      s.roomId ? { id: s.roomId._id, name: s.roomId.name, building: s.roomId.building } : null,
   }));
 }
 
 /**
- * 5. GET STUDENT TODAY'S CLASSES
+ * 5. GET STUDENT TODAY CLASSES
  */
 async function getStudentTodayClasses(userId) {
   const currentDay = getCurrentDayOfWeek();
@@ -192,217 +218,167 @@ async function getStudentClasses(userId) {
   const enrollments = await Enrollment.find({ studentId: userId, status: 'ACTIVE' })
     .populate({
       path: 'classId',
-      populate: [
-        { path: 'courseId', select: 'name code' },
-        { path: 'classTutorId', select: 'name email' },
-      ],
+      populate: { path: 'courseId', select: 'name code' }
     })
-    .sort({ createdAt: -1 })
     .lean();
 
-  return enrollments
-    .filter(e => e.classId)
-    .map(e => ({
-      enrollmentId: e._id,
-      academicYear: e.academicYear,
-      enrolledAt:   e.enrolledAt,
-      classId:      e.classId._id,
-      className:    e.classId.name,
-      semester:     e.classId.semester,
-      section:      e.classId.section,
-      course:       e.classId.courseId ? { id: e.classId.courseId._id, name: e.classId.courseId.name, code: e.classId.courseId.code } : null,
-      tutor:        e.classId.classTutorId ? { id: e.classId.classTutorId._id, name: e.classId.classTutorId.name } : null,
-    }));
+  return enrollments.map(e => ({
+    id: e.classId ? e.classId._id : e._id,
+    name: e.classId ? e.classId.name : 'Unknown Class',
+    semester: e.classId ? e.classId.semester : 1,
+    section: e.classId ? e.classId.section : 'A',
+    academicYear: e.classId ? e.classId.academicYear : '2026-27',
+    course: e.classId?.courseId ? { id: e.classId.courseId._id, name: e.classId.courseId.name } : null,
+  }));
 }
 
 /**
  * 7. GET STUDENT ATTENDANCE HISTORY
  */
-async function getStudentAttendanceHistory(userId, { page, limit, subjectId, startDate, endDate, status }) {
-  const { page: p, limit: l, skip } = parsePagination(page, limit);
+async function getStudentAttendanceHistory(userId, query) {
+  const { page, limit, skip } = parsePagination(query.page, query.limit);
+
   const filter = { studentId: userId };
+  if (query.status) filter.status = query.status.toUpperCase();
 
-  if (status) filter.status = status.toUpperCase();
+  const total = await AttendanceRecord.countDocuments(filter);
+  const records = await AttendanceRecord.find(filter)
+    .populate({
+      path: 'sessionId',
+      populate: [
+        { path: 'subjectId', select: 'name code' },
+        { path: 'classId', select: 'name semester section' },
+        { path: 'facultyId', select: 'name' },
+        { path: 'roomId', select: 'name building' },
+      ]
+    })
+    .sort({ markedAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
-  if (startDate || endDate) {
-    filter.markedAt = {};
-    if (startDate) filter.markedAt.$gte = new Date(startDate);
-    if (endDate) filter.markedAt.$lte = new Date(endDate);
-  }
+  const formattedRecords = records.map(r => {
+    const s = r.sessionId;
+    return {
+      id:                 r._id,
+      markedAt:           r.markedAt,
+      status:             r.status,
+      verificationMethod: r.verificationMethod,
+      subject:            s && s.subjectId ? { id: s.subjectId._id, name: s.subjectId.name, code: s.subjectId.code } : null,
+      class:              s && s.classId ? { id: s.classId._id, name: s.classId.name } : null,
+      faculty:            s && s.facultyId ? { id: s.facultyId._id, name: s.facultyId.name } : null,
+      room:               s && s.roomId ? { id: s.roomId._id, name: s.roomId.name } : null,
+    };
+  });
 
-  // If subjectId is specified, find sessions matching subject
-  if (subjectId && isValidObjectId(subjectId)) {
-    const sessions = await AttendanceSession.find({ subjectId }).select('_id').lean();
-    const sessionIds = sessions.map(s => s._id);
-    filter.sessionId = { $in: sessionIds };
-  }
-
-  const [records, total] = await Promise.all([
-    AttendanceRecord.find(filter)
-      .populate({
-        path: 'sessionId',
-        populate: [
-          { path: 'subjectId', select: 'name code' },
-          { path: 'facultyId', select: 'name' },
-          { path: 'roomId', select: 'name' },
-        ],
-      })
-      .sort({ markedAt: -1 })
-      .skip(skip)
-      .limit(l)
-      .lean(),
-    AttendanceRecord.countDocuments(filter),
-  ]);
-
-  const data = records.map(r => ({
-    id:                 r._id,
-    status:             r.status,
-    markedAt:           r.markedAt,
-    verificationMethod: r.verificationMethod,
-    session:            r.sessionId ? {
-      id:      r.sessionId._id,
-      subject: r.sessionId.subjectId ? { name: r.sessionId.subjectId.name, code: r.sessionId.subjectId.code } : null,
-      faculty: r.sessionId.facultyId ? { name: r.sessionId.facultyId.name } : null,
-      room:    r.sessionId.roomId ? { name: r.sessionId.roomId.name } : null,
-    } : null,
-  }));
-
-  return { records: data, pagination: buildPagination(p, l, total) };
+  return {
+    records: formattedRecords,
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    },
+  };
 }
 
 /**
- * 8. GET STUDENT ATTENDANCE SUMMARY
+ * 8. GET STUDENT ATTENDANCE SUMMARY BY SUBJECT
  */
 async function getStudentAttendanceSummary(userId) {
   const records = await AttendanceRecord.find({ studentId: userId })
-    .populate({
-      path: 'sessionId',
-      populate: { path: 'subjectId', select: 'name code' },
-    })
+    .populate('subjectId', 'name code credits')
     .lean();
 
-  const totalClasses = records.length;
-  const presentCount = records.filter(r => r.status === 'PRESENT').length;
-  const absentCount  = records.filter(r => r.status === 'ABSENT').length;
-  const overallPercentage = totalClasses > 0 ? parseFloat(((presentCount / totalClasses) * 100).toFixed(1)) : 0;
-
-  // Group by subject
   const subjectMap = {};
-  for (const r of records) {
-    const subj = r.sessionId?.subjectId;
-    if (!subj) continue;
-    const subjId = subj._id.toString();
-    if (!subjectMap[subjId]) {
-      subjectMap[subjId] = {
-        subjectId:   subj._id,
-        subjectName: subj.name,
-        subjectCode: subj.code,
-        total:       0,
-        present:     0,
-        absent:      0,
+
+  records.forEach(r => {
+    if (!r.subjectId) return;
+    const sId = r.subjectId._id.toString();
+    if (!subjectMap[sId]) {
+      subjectMap[sId] = {
+        id: sId,
+        name: r.subjectId.name,
+        code: r.subjectId.code,
+        credits: r.subjectId.credits,
+        totalClasses: 0,
+        presentCount: 0,
+        absentCount: 0,
       };
     }
-    subjectMap[subjId].total++;
-    if (r.status === 'PRESENT') subjectMap[subjId].present++;
-    if (r.status === 'ABSENT') subjectMap[subjId].absent++;
-  }
+
+    subjectMap[sId].totalClasses += 1;
+    if (r.status === 'PRESENT') subjectMap[sId].presentCount += 1;
+    else subjectMap[sId].absentCount += 1;
+  });
 
   const subjects = Object.values(subjectMap).map(s => ({
     ...s,
-    percentage: s.total > 0 ? parseFloat(((s.present / s.total) * 100).toFixed(1)) : 0,
+    percentage: s.totalClasses > 0 ? parseFloat(((s.presentCount / s.totalClasses) * 100).toFixed(1)) : 0,
   }));
 
+  const totalClasses = records.length;
+  const totalPresent = records.filter(r => r.status === 'PRESENT').length;
+  const overallPercentage = totalClasses > 0 ? parseFloat(((totalPresent / totalClasses) * 100).toFixed(1)) : 0;
+
   return {
-    overall: {
+    summary: {
       totalClasses,
-      present: presentCount,
-      absent:  absentCount,
-      percentage: overallPercentage,
+      totalPresent,
+      totalAbsent: totalClasses - totalPresent,
+      overallPercentage,
     },
     subjects,
   };
 }
 
 /**
- * 9. GET STUDENT SUBJECT ATTENDANCE
+ * 9. GET STUDENT NOTIFICATIONS
  */
-async function getStudentSubjectAttendance(userId, subjectId) {
-  if (!isValidObjectId(subjectId)) throw new AppError('Invalid subject ID format', 400, 'INVALID_ID');
+async function getStudentNotifications(userId, query) {
+  const { page, limit, skip } = parsePagination(query.page, query.limit);
+  const filter = { userId };
+  if (query.unreadOnly === 'true') filter.isRead = false;
 
-  const subject = await Subject.findById(subjectId).lean();
-  if (!subject) throw new AppError('Subject not found', 404, 'SUBJECT_NOT_FOUND');
-
-  // Verify student is enrolled in course belonging to this subject
-  const profile = await StudentProfile.findOne({ userId }).lean();
-  if (!profile || profile.courseId?.toString() !== subject.courseId.toString()) {
-    throw new AppError('You are not enrolled in the course for this subject.', 403, 'FORBIDDEN');
-  }
-
-  const summary = await getStudentAttendanceSummary(userId);
-  const subjectSummary = summary.subjects.find(s => s.subjectId.toString() === subjectId) || {
-    subjectId: subject._id,
-    subjectName: subject.name,
-    subjectCode: subject.code,
-    total: 0,
-    present: 0,
-    absent: 0,
-    percentage: 0,
-  };
-
-  const history = await getStudentAttendanceHistory(userId, { subjectId, limit: 50 });
+  const total = await Notification.countDocuments(filter);
+  const notifications = await Notification.find(filter)
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return {
-    subject: {
-      id:       subject._id,
-      name:     subject.name,
-      code:     subject.code,
-      credits:  subject.credits,
-      type:     subject.type,
+    notifications: notifications.map(n => ({
+      id:        n._id,
+      title:     n.title,
+      message:   n.message,
+      type:      n.type,
+      isRead:    n.isRead,
+      createdAt: n.createdAt,
+    })),
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
     },
-    summary: subjectSummary,
-    history: history.records,
   };
 }
 
 /**
- * 10. GET STUDENT NOTIFICATIONS
+ * 10. MARK NOTIFICATION AS READ
  */
-async function getStudentNotifications(userId, { page, limit, isRead }) {
-  const { page: p, limit: l, skip } = parsePagination(page, limit);
-  const filter = { userId };
-
-  if (isRead !== undefined && isRead !== '') {
-    filter.isRead = isRead === 'true' || isRead === true;
-  }
-
-  const [notifications, total] = await Promise.all([
-    Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(l).lean(),
-    Notification.countDocuments(filter),
-  ]);
-
-  return { notifications, pagination: buildPagination(p, l, total) };
-}
-
-/**
- * 11. MARK NOTIFICATION AS READ
- */
-async function markNotificationRead(userId, notificationId) {
+async function markNotificationAsRead(userId, notificationId) {
   if (!isValidObjectId(notificationId)) throw new AppError('Invalid notification ID', 400, 'INVALID_ID');
 
-  const notif = await Notification.findOne({ _id: notificationId, userId });
-  if (!notif) throw new AppError('Notification not found', 404, 'NOTIFICATION_NOT_FOUND');
+  const notif = await Notification.findOneAndUpdate(
+    { _id: notificationId, userId },
+    { isRead: true },
+    { new: true }
+  );
 
-  notif.isRead = true;
-  await notif.save();
-  return notif;
-}
-
-/**
- * 12. MARK ALL NOTIFICATIONS AS READ
- */
-async function markAllNotificationsRead(userId) {
-  await Notification.updateMany({ userId, isRead: false }, { $set: { isRead: true } });
-  return { message: 'All notifications marked as read' };
+  if (!notif) throw new AppError('Notification not found', 404, 'NOT_FOUND');
+  return { id: notif._id, isRead: notif.isRead };
 }
 
 module.exports = {
@@ -414,8 +390,6 @@ module.exports = {
   getStudentClasses,
   getStudentAttendanceHistory,
   getStudentAttendanceSummary,
-  getStudentSubjectAttendance,
   getStudentNotifications,
-  markNotificationRead,
-  markAllNotificationsRead,
+  markNotificationAsRead,
 };

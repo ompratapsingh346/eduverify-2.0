@@ -42,6 +42,13 @@ async function request(endpoint, options = {}) {
 
     const data = await res.json();
     if (!res.ok) {
+      if (res.status === 401 && !endpoint.includes('/auth/login')) {
+        localStorage.removeItem('adminAccessToken');
+        localStorage.removeItem('accessToken');
+        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+          window.location.href = '/login';
+        }
+      }
       throw new Error(data.message || `HTTP ${res.status}: ${res.statusText}`);
     }
     return data;

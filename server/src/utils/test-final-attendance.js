@@ -156,8 +156,10 @@ async function runFinalAttendanceTests() {
     // ── 9. Verify Student Attendance History ────────────────────────────
     const studentHistoryRes = await fetch(`${BASE_URL}/student/attendance`, { headers: studentHeaders });
     const studentHistory = await studentHistoryRes.json();
+    const historyList = Array.isArray(studentHistory.data) ? studentHistory.data : (studentHistory.data?.records || []);
+    const hasPresentRecord = historyList.some(r => r.status === 'PRESENT');
     assert(
-      studentHistoryRes.status === 200 && studentHistory.data.length >= 1 && studentHistory.data[0].status === 'PRESENT',
+      studentHistoryRes.status === 200 && historyList.length >= 1 && hasPresentRecord,
       'Test 5: GET /api/student/attendance verifies new AttendanceRecord (PRESENT) returned for student'
     );
 

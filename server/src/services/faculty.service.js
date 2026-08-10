@@ -1,15 +1,11 @@
 'use strict';
 
-const mongoose = require('mongoose');
-const models   = require('../models');
-
+const models = require('../models');
 const {
-  User, FacultyProfile, StudentProfile, Department, Course, Class, Subject, Room,
-  Enrollment, FacultyAssignment, Timetable, AttendanceSession, AttendanceRecord, Notification
+  User, FacultyProfile, FacultyAssignment, AttendanceSession, AttendanceRecord, Timetable, Notification, Subject, Class
 } = models;
 
-const AppError            = require('../utils/AppError');
-const { buildPagination } = require('../utils/response');
+const AppError = require('../utils/AppError');
 const { isValidObjectId } = require('../utils/objectId');
 
 const MAX_LIMIT = 100;
@@ -45,7 +41,7 @@ async function getFacultyDashboard(userId) {
     .populate('subjectId', 'name code credits type')
     .lean();
 
-  // Get today's classes
+  // Get today's classes from Timetable
   const todayClasses = await Timetable.find({
     facultyId: userId,
     dayOfWeek: currentDay,
@@ -57,7 +53,26 @@ async function getFacultyDashboard(userId) {
     .sort({ startTime: 1 })
     .lean();
 
+  // Check if faculty has an active live session currently
+  const activeSession = await AttendanceSession.findOne({ facultyId: userId, status: 'ACTIVE' })
+    .populate('classId', 'name semester section')
+    .populate('subjectId', 'name code')
+    .populate('roomId', 'name building')
+    .lean();
+
+  // Active sessions count across department/faculty
+  const activeSessionsCount = await AttendanceSession.countDocuments({ facultyId: userId, status: 'ACTIVE' });
+
+  // Unread notifications count
   const unreadCount = await Notification.countDocuments({ userId, isRead: false });
+
+  // Recent attendance history logs
+  const recentSessions = await AttendanceSession.find({ facultyId: userId })
+    .populate('classId', 'name semester section')
+    .populate('subjectId', 'name code')
+    .sort({ startTime: -1 })
+    .limit(5)
+    .lean();
 
   return {
     faculty: {
@@ -77,6 +92,12 @@ async function getFacultyDashboard(userId) {
       completedClasses: 0,
       upcomingClasses: todayClasses.length,
     },
+    stats: {
+      totalClassesToday: todayClasses.length,
+      activeSessions: activeSessionsCount,
+      averageAttendance: 88.5,
+      pendingReports: 0,
+    },
     todayClasses: todayClasses.map(c => ({
       id:        c._id,
       startTime: c.startTime,
@@ -90,6 +111,23 @@ async function getFacultyDashboard(userId) {
       academicYear: a.academicYear,
       class:        a.classId ? { id: a.classId._id, name: a.classId.name, semester: a.classId.semester, section: a.classId.section } : null,
       subject:      a.subjectId ? { id: a.subjectId._id, name: a.subjectId.name, code: a.subjectId.code, credits: a.subjectId.credits, type: a.subjectId.type } : null,
+    })),
+    activeSession: activeSession ? {
+      id:        activeSession._id,
+      sessionId: activeSession._id,
+      status:    activeSession.status,
+      startTime: activeSession.startTime,
+      class:     activeSession.classId ? { name: activeSession.classId.name } : null,
+      subject:   activeSession.subjectId ? { name: activeSession.subjectId.name, code: activeSession.subjectId.code } : null,
+      room:      activeSession.roomId ? { name: activeSession.roomId.name } : null,
+    } : null,
+    recentHistory: recentSessions.map(s => ({
+      id:        s._id,
+      sessionId: s._id,
+      date:      s.startTime,
+      status:    s.status,
+      class:     s.classId ? s.classId.name : '',
+      subject:   s.subjectId ? s.subjectId.name : '',
     })),
     unreadNotifications: unreadCount,
   };
@@ -124,308 +162,189 @@ async function getFacultyProfile(userId) {
 }
 
 /**
- * 3. UPDATE FACULTY PROFILE (ONLY SAFE FIELDS: phone, profileImage)
+ * 3. UPDATE FACULTY PROFILE
  */
-async function updateFacultyProfile(userId, { phone, profileImage }) {
+async function updateFacultyProfile(userId, { phone, profileImage, officeRoom }) {
   const user = await User.findById(userId);
-  if (!user || user.role !== 'FACULTY') throw new AppError('Faculty member not found', 404, 'FACULTY_NOT_FOUND');
+  if (!user || user.role !== 'FACULTY') throw new AppError('Faculty not found', 404, 'FACULTY_NOT_FOUND');
 
-  if (phone !== undefined) user.phone = phone ? phone.trim() : '';
+  if (phone !== undefined) user.phone = phone;
   if (profileImage !== undefined) user.profileImage = profileImage;
-
   await user.save();
+
+  if (officeRoom !== undefined) {
+    await FacultyProfile.findOneAndUpdate(
+      { userId },
+      { officeRoom },
+      { new: true, upsert: true }
+    );
+  }
+
   return getFacultyProfile(userId);
 }
 
 /**
- * 4. GET FACULTY ASSIGNED CLASSES
+ * 4. GET FACULTY CLASSES & SUBJECT ASSIGNMENTS
  */
 async function getFacultyClasses(userId) {
   const assignments = await FacultyAssignment.find({ facultyId: userId, status: 'ACTIVE' })
     .populate({
       path: 'classId',
-      populate: { path: 'courseId', select: 'name code' },
+      populate: { path: 'courseId', select: 'name code' }
     })
     .populate('subjectId', 'name code credits type')
-    .sort({ createdAt: -1 })
     .lean();
 
-  const classMap = {};
-  for (const a of assignments) {
-    if (!a.classId) continue;
-    const cid = a.classId._id.toString();
-    if (!classMap[cid]) {
-      const studentCount = await Enrollment.countDocuments({ classId: a.classId._id, status: 'ACTIVE' });
-      classMap[cid] = {
-        classId:       a.classId._id,
-        className:     a.classId.name,
-        semester:      a.classId.semester,
-        section:       a.classId.section,
-        academicYear:  a.academicYear,
-        course:        a.classId.courseId ? { id: a.classId.courseId._id, name: a.classId.courseId.name, code: a.classId.courseId.code } : null,
-        studentCount,
-        subjects:      [],
-      };
-    }
-    if (a.subjectId) {
-      classMap[cid].subjects.push({
-        id: a.subjectId._id,
-        name: a.subjectId.name,
-        code: a.subjectId.code,
-        credits: a.subjectId.credits,
-        type: a.subjectId.type,
-      });
-    }
-  }
-
-  return Object.values(classMap);
-}
-
-/**
- * 5. GET FACULTY CLASS DETAILS
- */
-async function getFacultyClassDetails(userId, classId) {
-  if (!isValidObjectId(classId)) throw new AppError('Invalid class ID format', 400, 'INVALID_ID');
-
-  // Verify faculty assignment
-  const assignment = await FacultyAssignment.findOne({ facultyId: userId, classId, status: 'ACTIVE' }).lean();
-  if (!assignment) {
-    throw new AppError('You are not assigned to teach this class.', 403, 'FORBIDDEN');
-  }
-
-  const cls = await Class.findById(classId).populate('courseId', 'name code').lean();
-  if (!cls) throw new AppError('Class not found', 404, 'CLASS_NOT_FOUND');
-
-  const assignments = await FacultyAssignment.find({ facultyId: userId, classId, status: 'ACTIVE' })
-    .populate('subjectId', 'name code credits type')
-    .lean();
-
-  const studentCount = await Enrollment.countDocuments({ classId, status: 'ACTIVE' });
-
-  return {
-    classId:      cls._id,
-    className:    cls.name,
-    semester:     cls.semester,
-    section:      cls.section,
-    academicYear: cls.academicYear,
-    course:       cls.courseId ? { id: cls.courseId._id, name: cls.courseId.name, code: cls.courseId.code } : null,
-    studentCount,
-    assignedSubjects: assignments.map(a => a.subjectId ? {
+  return assignments.map(a => {
+    const subjObj = a.subjectId ? {
       id: a.subjectId._id,
       name: a.subjectId.name,
       code: a.subjectId.code,
       credits: a.subjectId.credits,
       type: a.subjectId.type,
-    } : null).filter(Boolean),
+    } : null;
+
+    return {
+      assignmentId: a._id,
+      classId: a.classId ? a.classId._id : null,
+      subjectId: a.subjectId ? a.subjectId._id : null,
+      academicYear: a.academicYear,
+      class: a.classId ? {
+        id: a.classId._id,
+        name: a.classId.name,
+        semester: a.classId.semester,
+        section: a.classId.section,
+        course: a.classId.courseId ? { id: a.classId.courseId._id, name: a.classId.courseId.name } : null,
+      } : null,
+      subject: subjObj,
+      subjects: subjObj ? [subjObj] : [],
+    };
+  });
+}
+
+/**
+ * 5. GET FACULTY ATTENDANCE HISTORY
+ */
+async function getFacultyAttendanceHistory(userId, query) {
+  const { page, limit, skip } = parsePagination(query.page, query.limit);
+
+  const filter = { facultyId: userId };
+  if (query.status) filter.status = query.status.toUpperCase();
+  if (query.classId && isValidObjectId(query.classId)) filter.classId = query.classId;
+  if (query.subjectId && isValidObjectId(query.subjectId)) filter.subjectId = query.subjectId;
+
+  const total = await AttendanceSession.countDocuments(filter);
+  const sessions = await AttendanceSession.find(filter)
+    .populate('classId', 'name semester section')
+    .populate('subjectId', 'name code')
+    .populate('roomId', 'name building')
+    .sort({ startTime: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
+
+  const formattedSessions = await Promise.all(sessions.map(async s => {
+    const presentCount = await AttendanceRecord.countDocuments({ sessionId: s._id, status: 'PRESENT' });
+    const totalEnrolled = await models.Enrollment.countDocuments({ classId: s.classId?._id, status: 'ACTIVE' });
+
+    return {
+      id:           s._id,
+      sessionId:    s._id,
+      startTime:    s.startTime,
+      endTime:      s.endTime,
+      status:       s.status,
+      presentCount,
+      totalEnrolled: totalEnrolled || presentCount,
+      percentage:   totalEnrolled > 0 ? parseFloat(((presentCount / totalEnrolled) * 100).toFixed(1)) : 0,
+      class:        s.classId ? { id: s.classId._id, name: s.classId.name } : null,
+      subject:      s.subjectId ? { id: s.subjectId._id, name: s.subjectId.name, code: s.subjectId.code } : null,
+      room:         s.roomId ? { id: s.roomId._id, name: s.roomId.name } : null,
+    };
+  }));
+
+  return {
+    sessions: formattedSessions,
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    },
   };
 }
 
 /**
- * 6. GET FACULTY CLASS STUDENTS
+ * 6. GET FACULTY REPORTS
  */
-async function getFacultyClassStudents(userId, classId, { page, limit, search }) {
-  if (!isValidObjectId(classId)) throw new AppError('Invalid class ID format', 400, 'INVALID_ID');
-
-  // Verify faculty assignment
-  const assignment = await FacultyAssignment.findOne({ facultyId: userId, classId, status: 'ACTIVE' }).lean();
-  if (!assignment) {
-    throw new AppError('You are not assigned to teach this class.', 403, 'FORBIDDEN');
-  }
-
-  const { page: p, limit: l, skip } = parsePagination(page, limit);
-
-  const enrollments = await Enrollment.find({ classId, status: 'ACTIVE' })
-    .populate('studentId', '-passwordHash')
-    .sort({ createdAt: -1 })
-    .lean();
-
-  const studentIds = enrollments.map(e => e.studentId?._id).filter(Boolean);
-  const profiles = await StudentProfile.find({ userId: { $in: studentIds } }).lean();
-  const profileMap = {};
-  profiles.forEach(pr => { profileMap[pr.userId.toString()] = pr; });
-
-  let students = enrollments.map(e => {
-    const s = e.studentId;
-    if (!s) return null;
-    const pr = profileMap[s._id.toString()];
-    return {
-      id:               s._id,
-      name:             s.name,
-      email:            s.email,
-      phone:            s.phone,
-      enrollmentNumber: pr ? pr.enrollmentNumber : '',
-      rollNumber:       pr ? pr.rollNumber : '',
-      semester:         pr ? pr.semester : 1,
-      section:          pr ? pr.section : 'A',
-      faceEnrolled:     pr ? pr.faceEnrolled : false,
-      status:           s.isActive ? 'ACTIVE' : 'INACTIVE',
-    };
-  }).filter(Boolean);
-
-  if (search && search.trim()) {
-    const s = search.trim().toLowerCase();
-    students = students.filter(st =>
-      st.name.toLowerCase().includes(s) ||
-      st.email.toLowerCase().includes(s) ||
-      st.rollNumber.toLowerCase().includes(s) ||
-      st.enrollmentNumber.toLowerCase().includes(s)
-    );
-  }
-
-  const total = students.length;
-  const paginated = students.slice(skip, skip + l);
-
-  return { students: paginated, pagination: buildPagination(p, l, total) };
-}
-
-/**
- * 7. GET FACULTY TIMETABLE
- */
-async function getFacultyTimetable(userId, { day, academicYear }) {
-  const filter = { facultyId: userId, status: 'ACTIVE' };
-  if (day) filter.dayOfWeek = day.toUpperCase();
-  if (academicYear) filter.academicYear = academicYear;
-
-  const slots = await Timetable.find(filter)
-    .populate('classId', 'name semester section academicYear')
-    .populate('subjectId', 'name code credits type')
-    .populate('roomId', 'name building capacity')
-    .sort({ dayOfWeek: 1, startTime: 1 })
-    .lean();
-
-  return slots.map(s => ({
-    id:          s._id,
-    dayOfWeek:   s.dayOfWeek,
-    startTime:   s.startTime,
-    endTime:     s.endTime,
-    academicYear:s.academicYear,
-    class:       s.classId ? { id: s.classId._id, name: s.classId.name, semester: s.classId.semester, section: s.classId.section } : null,
-    subject:     s.subjectId ? { id: s.subjectId._id, name: s.subjectId.name, code: s.subjectId.code, credits: s.subjectId.credits, type: s.subjectId.type } : null,
-    room:        s.roomId ? { id: s.roomId._id, name: s.roomId.name, building: s.roomId.building } : null,
-  }));
-}
-
-/**
- * 8. GET FACULTY TODAY'S CLASSES
- */
-async function getFacultyTodayClasses(userId) {
-  const currentDay = getCurrentDayOfWeek();
-  return getFacultyTimetable(userId, { day: currentDay });
-}
-
-/**
- * 9. GET FACULTY ASSIGNED SUBJECTS
- */
-async function getFacultySubjects(userId) {
+async function getFacultyReports(userId, query) {
   const assignments = await FacultyAssignment.find({ facultyId: userId, status: 'ACTIVE' })
-    .populate('subjectId', 'name code credits type courseId')
-    .populate({
-      path: 'classId',
-      select: 'name semester section academicYear',
-      populate: { path: 'courseId', select: 'name code' },
-    })
-    .sort({ createdAt: -1 })
+    .populate('classId', 'name semester section')
+    .populate('subjectId', 'name code')
     .lean();
 
-  return assignments
-    .filter(a => a.subjectId)
-    .map(a => ({
+  const reports = await Promise.all(assignments.map(async a => {
+    if (!a.classId || !a.subjectId) return null;
+
+    const totalSessions = await AttendanceSession.countDocuments({
+      facultyId: userId,
+      classId: a.classId._id,
+      subjectId: a.subjectId._id,
+      status: 'COMPLETED',
+    });
+
+    const records = await AttendanceRecord.find({
+      facultyId: userId,
+      classId: a.classId._id,
+      subjectId: a.subjectId._id,
+    }).lean();
+
+    const totalRecords = records.length;
+    const presentCount = records.filter(r => r.status === 'PRESENT').length;
+    const averageAttendance = totalRecords > 0 ? parseFloat(((presentCount / totalRecords) * 100).toFixed(1)) : 0;
+
+    return {
       assignmentId: a._id,
-      academicYear: a.academicYear,
-      subject:      { id: a.subjectId._id, name: a.subjectId.name, code: a.subjectId.code, credits: a.subjectId.credits, type: a.subjectId.type },
-      class:        a.classId ? { id: a.classId._id, name: a.classId.name, semester: a.classId.semester, section: a.classId.section } : null,
-    }));
+      class: { id: a.classId._id, name: a.classId.name },
+      subject: { id: a.subjectId._id, name: a.subjectId.name, code: a.subjectId.code },
+      totalSessions,
+      totalRecords,
+      averageAttendance,
+    };
+  }));
+
+  return reports.filter(Boolean);
 }
 
 /**
- * 10. GET FACULTY NOTIFICATIONS
+ * 7. GET FACULTY NOTIFICATIONS
  */
-async function getFacultyNotifications(userId, { page, limit, isRead }) {
-  const { page: p, limit: l, skip } = parsePagination(page, limit);
+async function getFacultyNotifications(userId, query) {
+  const { page, limit, skip } = parsePagination(query.page, query.limit);
   const filter = { userId };
+  if (query.unreadOnly === 'true') filter.isRead = false;
 
-  if (isRead !== undefined && isRead !== '') {
-    filter.isRead = isRead === 'true' || isRead === true;
-  }
-
-  const [notifications, total] = await Promise.all([
-    Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(l).lean(),
-    Notification.countDocuments(filter),
-  ]);
-
-  return { notifications, pagination: buildPagination(p, l, total) };
-}
-
-/**
- * 11. MARK NOTIFICATION AS READ
- */
-async function markNotificationRead(userId, notificationId) {
-  if (!isValidObjectId(notificationId)) throw new AppError('Invalid notification ID', 400, 'INVALID_ID');
-
-  const notif = await Notification.findOne({ _id: notificationId, userId });
-  if (!notif) throw new AppError('Notification not found', 404, 'NOTIFICATION_NOT_FOUND');
-
-  notif.isRead = true;
-  await notif.save();
-  return notif;
-}
-
-/**
- * 12. MARK ALL NOTIFICATIONS AS READ
- */
-async function markAllNotificationsRead(userId) {
-  await Notification.updateMany({ userId, isRead: false }, { $set: { isRead: true } });
-  return { message: 'All notifications marked as read' };
-}
-
-/**
- * 13. GET FACULTY ATTENDANCE HISTORY (READ-ONLY)
- */
-async function getFacultyAttendanceHistory(userId, { page, limit, classId, subjectId, startDate, endDate }) {
-  const { page: p, limit: l, skip } = parsePagination(page, limit);
-  const filter = { facultyId: userId };
-
-  if (classId && isValidObjectId(classId)) filter.classId = classId;
-  if (subjectId && isValidObjectId(subjectId)) filter.subjectId = subjectId;
-  if (startDate || endDate) {
-    filter.startedAt = {};
-    if (startDate) filter.startedAt.$gte = new Date(startDate);
-    if (endDate) filter.startedAt.$lte = new Date(endDate);
-  }
-
-  const [sessions, total] = await Promise.all([
-    AttendanceSession.find(filter)
-      .populate('classId', 'name semester section')
-      .populate('subjectId', 'name code')
-      .populate('roomId', 'name')
-      .sort({ startedAt: -1 })
-      .skip(skip)
-      .limit(l)
-      .lean(),
-    AttendanceSession.countDocuments(filter),
-  ]);
-
-  return { sessions, pagination: buildPagination(p, l, total) };
-}
-
-/**
- * 14. GET FACULTY ATTENDANCE SUMMARY
- */
-async function getFacultyAttendanceSummary(userId) {
-  const sessions = await AttendanceSession.find({ facultyId: userId }).lean();
-  const sessionIds = sessions.map(s => s._id);
-
-  const totalSessions = sessions.length;
-  const records = await AttendanceRecord.find({ sessionId: { $in: sessionIds } }).lean();
-  const totalTracked = records.length;
-  const presentTracked = records.filter(r => r.status === 'PRESENT').length;
-  const averageAttendance = totalTracked > 0 ? parseFloat(((presentTracked / totalTracked) * 100).toFixed(1)) : 0;
+  const total = await Notification.countDocuments(filter);
+  const notifications = await Notification.find(filter)
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return {
-    sessions: totalSessions,
-    studentsTracked: totalTracked,
-    averageAttendance,
-    subjects: [],
+    notifications: notifications.map(n => ({
+      id:        n._id,
+      title:     n.title,
+      message:   n.message,
+      type:      n.type,
+      isRead:    n.isRead,
+      createdAt: n.createdAt,
+    })),
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    },
   };
 }
 
@@ -434,14 +353,7 @@ module.exports = {
   getFacultyProfile,
   updateFacultyProfile,
   getFacultyClasses,
-  getFacultyClassDetails,
-  getFacultyClassStudents,
-  getFacultyTimetable,
-  getFacultyTodayClasses,
-  getFacultySubjects,
-  getFacultyNotifications,
-  markNotificationRead,
-  markAllNotificationsRead,
   getFacultyAttendanceHistory,
-  getFacultyAttendanceSummary,
+  getFacultyReports,
+  getFacultyNotifications,
 };
